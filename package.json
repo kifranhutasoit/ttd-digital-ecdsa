@@ -1,0 +1,15 @@
+{
+  "name": "ttd-digital-ecdsa",
+  "version": "1.0.0",
+  "description": "Aplikasi web tanda tangan digital dokumen (SHA-256 + ECDSA P-256)",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "dependencies": {
+    "express": "^5.3.0"
+  }
+}
