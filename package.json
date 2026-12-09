@@ -1,15 +1,33 @@
 {
   "name": "ttd-digital-ecdsa",
   "version": "1.0.0",
-  "description": "Aplikasi web tanda tangan digital dokumen (SHA-256 + ECDSA P-256)",
-  "main": "server.js",
+  "private": true,
+  "type": "module",
+  "description": "Aplikasi web tanda tangan digital dokumen (SHA-256 + ECDSA P-256) berbasis SvelteKit",
   "scripts": {
-    "start": "node server.js"
+    "dev": "vite dev",
+    "build": "vite build",
+    "preview": "vite preview",
+    "test": "node --test tests/crypto.test.js"
   },
   "engines": {
-    "node": ">=18"
+    "node": ">=22.17"
+  },
+  "devDependencies": {
+    "@sveltejs/adapter-vercel": "^7.0.5",
+    "@sveltejs/kit": "^3.5.2",
+    "@sveltejs/vite-plugin-svelte": "^7.3.3",
+    "@tailwindcss/vite": "^4.3.5",
+    "svelte": "^5.60.2",
+    "tailwindcss": "^4.3.5",
+    "vite": "^8.4.2"
   },
   "dependencies": {
-    "express": "^5.3.0"
+    "@fontsource/ibm-plex-mono": "^5.3.2",
+    "@fontsource/ibm-plex-sans": "^5.3.1"
+  },
+  "imports": {
+    "#lib": "./src/lib/index.js",
+    "#lib/*": "./src/lib/*"
   }
 }

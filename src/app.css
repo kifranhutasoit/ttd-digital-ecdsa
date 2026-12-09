@@ -1,0 +1,166 @@
+@import 'tailwindcss';
+
+/* Token desain: "kertas sekuriti" — kertas hijau pucat, tinta teal tua, cap ungu. */
+@theme {
+	--color-paper: #edf1ec;
+	--color-sheet: #f8faf7;
+	--color-ink: #142b2a;
+	--color-ink-soft: #4b5f5d;
+	--color-rule: #c8d3cb;
+	--color-line: #2f6f6a;
+	--color-stamp: #6a45bf;
+	--color-stamp-soft: #ede7f8;
+	--color-night: #0d2524;
+	--color-night-2: #163634;
+	--color-mint: #a9e5d0;
+	--color-mist: #9db8b3;
+	--color-valid: #16784f;
+	--color-valid-soft: #e1f1e7;
+	--color-invalid: #b42318;
+	--color-invalid-soft: #fbe6e3;
+
+	--font-sans: 'IBM Plex Sans', ui-sans-serif, system-ui, sans-serif;
+	--font-mono: 'IBM Plex Mono', ui-monospace, 'SFMono-Regular', monospace;
+}
+
+@layer base {
+	html {
+		background: var(--color-paper);
+		color: var(--color-ink);
+		font-family: var(--font-sans);
+		-webkit-font-smoothing: antialiased;
+		text-rendering: optimizeLegibility;
+	}
+	body {
+		min-height: 100vh;
+		/* garis halus kertas sekuriti */
+		background-image: repeating-linear-gradient(
+			135deg,
+			transparent 0 11px,
+			color-mix(in oklab, var(--color-line) 5%, transparent) 11px 12px
+		);
+	}
+	:focus-visible {
+		outline: 2px solid var(--color-stamp);
+		outline-offset: 2px;
+		border-radius: 4px;
+	}
+	::selection {
+		background: var(--color-stamp-soft);
+	}
+	h1,
+	h2,
+	h3 {
+		text-wrap: balance;
+		letter-spacing: -0.01em;
+	}
+	p {
+		text-wrap: pretty;
+	}
+}
+
+@layer components {
+	.btn {
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		gap: 0.5rem;
+		border-radius: 6px;
+		padding: 0.6rem 1rem;
+		font-weight: 500;
+		font-size: 0.95rem;
+		line-height: 1.2;
+		transition:
+			background-color 120ms,
+			border-color 120ms;
+		cursor: pointer;
+	}
+	.btn:disabled {
+		opacity: 0.45;
+		cursor: not-allowed;
+	}
+	.btn-primary {
+		background: var(--color-ink);
+		color: var(--color-sheet);
+	}
+	.btn-primary:hover:not(:disabled) {
+		background: color-mix(in oklab, var(--color-ink) 85%, var(--color-line));
+	}
+	.btn-quiet {
+		border: 1px solid var(--color-rule);
+		background: var(--color-sheet);
+		color: var(--color-ink);
+	}
+	.btn-quiet:hover:not(:disabled) {
+		border-color: var(--color-ink-soft);
+	}
+	.sheet {
+		background: var(--color-sheet);
+		border: 1px solid var(--color-rule);
+		border-radius: 10px;
+	}
+	.field-label {
+		display: block;
+		font-size: 0.875rem;
+		font-weight: 500;
+		margin-bottom: 0.35rem;
+	}
+	.input {
+		width: 100%;
+		border: 1px solid var(--color-rule);
+		background: white;
+		border-radius: 6px;
+		padding: 0.55rem 0.75rem;
+		font-size: 0.95rem;
+	}
+	.input:focus {
+		outline: 2px solid var(--color-stamp);
+		outline-offset: 0;
+		border-color: transparent;
+	}
+	.btn-light {
+		background: var(--color-mint);
+		color: var(--color-night);
+	}
+	.btn-light:hover:not(:disabled) {
+		background: color-mix(in oklab, var(--color-mint) 85%, white);
+	}
+	.btn-ghost-dark {
+		border: 1px solid color-mix(in oklab, var(--color-mint) 35%, transparent);
+		color: var(--color-sheet);
+	}
+	.btn-ghost-dark:hover:not(:disabled) {
+		background: color-mix(in oklab, var(--color-mint) 12%, transparent);
+	}
+	.btn-stamp {
+		background: var(--color-stamp);
+		color: white;
+	}
+	.btn-stamp:hover:not(:disabled) {
+		background: color-mix(in oklab, var(--color-stamp) 85%, black);
+	}
+	.card {
+		background: var(--color-sheet);
+		border: 1px solid var(--color-rule);
+		border-radius: 14px;
+		box-shadow:
+			0 1px 0 rgb(13 37 36 / 0.04),
+			0 12px 32px -18px rgb(13 37 36 / 0.25);
+	}
+	.hex {
+		font-family: var(--font-mono);
+		font-size: 0.8rem;
+		line-height: 1.55;
+		word-break: break-all;
+		overflow-wrap: anywhere;
+	}
+}
+
+@media (prefers-reduced-motion: reduce) {
+	*,
+	*::before,
+	*::after {
+		animation-duration: 0.01ms !important;
+		transition-duration: 0.01ms !important;
+	}
+}

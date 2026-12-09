@@ -1,2 +1,9 @@
 node_modules
-keys.json
+.svelte-kit
+.vercel
+build
+.data
+.env
+.env.*
+!.env.example
+.DS_Store
