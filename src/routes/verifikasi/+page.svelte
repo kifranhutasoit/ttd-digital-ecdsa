@@ -1,5 +1,5 @@
 <script>
-	import { onMount, tick } from 'svelte';
+	import { onDestroy, onMount, tick } from 'svelte';
 	import PageHero from '#lib/components/PageHero.svelte';
 	import Step from '#lib/components/Step.svelte';
 	import FilePick from '#lib/components/FilePick.svelte';
@@ -37,16 +37,22 @@
 	/** @type {any} */
 	let outcome = $state.raw(null);
 	let runId = $state(0);
+	let inputRevision = 0;
+
+	onDestroy(() => {
+		inputRevision++;
+	});
 
 	// Untuk simulasi skenario
-	/** @type {File | null} */ let originalDoc = $state.raw(null);
-	let originalKeyId = $state('');
+	/** @type {{ doc: File, keySource: 'directory' | 'file', selectedId: string, keyFile: File | null, fingerprint: string | null } | null} */
+	let original = $state.raw(null);
 	let prefilled = $state(false);
 	let simulation = $state('');
 
 	const selected = $derived(directory.find((k) => k.id === selectedId) ?? null);
 	const ready = $derived(Boolean(docFile && sigFile && (keySource === 'directory' ? selected : keyFile)));
-	const others = $derived(directory.filter((k) => k.id !== selectedId));
+	const originalFingerprint = $derived(original?.fingerprint ?? outcome?.pub.fingerprint.hex ?? selected?.fingerprint);
+	const others = $derived(directory.filter((k) => k.fingerprint !== originalFingerprint));
 
 	onMount(async () => {
 		try {
@@ -59,12 +65,10 @@
 			handoff.verify = null;
 			docFile = h.doc;
 			sigFile = h.sig;
-			originalDoc = h.doc;
 			const match = directory.find((k) => k.fingerprint === h.fingerprint);
 			if (match) {
 				keySource = 'directory';
 				selectedId = match.id;
-				originalKeyId = match.id;
 			}
 			prefilled = true;
 			await tick();
@@ -73,39 +77,48 @@
 	});
 
 	function reset() {
+		inputRevision++;
+		busy = false;
 		outcome = null;
 		error = '';
 		simulation = '';
 		// Masukan diganti manual: masukan baru menjadi "kondisi asli" untuk simulasi berikutnya.
-		originalDoc = null;
-		originalKeyId = '';
+		original = null;
 	}
 
 	async function verify() {
-		if (!docFile || !sigFile) return;
+		if (!docFile || !sigFile) return false;
+		const revision = ++inputRevision;
+		const document = docFile;
+		const signatureFile = sigFile;
+		const publicKeyFile = keyFile;
+		const source = keySource;
+		const directoryKey = selected;
+		const keys = directory;
 		busy = true;
 		error = '';
 		outcome = null;
 		try {
-			if (docFile.size > MAX_DOCUMENT_BYTES) throw new Error('Ukuran dokumen melebihi 25 MB.');
-			const sig = parseSignatureFile(await sigFile.text());
+			if (document.size > MAX_DOCUMENT_BYTES) throw new Error('Ukuran dokumen melebihi 25 MB.');
+			const sig = parseSignatureFile(await signatureFile.text());
 
 			let pub, ownerName;
-			if (keySource === 'directory') {
-				if (!selected) throw new Error('Pilih kunci publik pengirim dari direktori.');
-				pub = await importPublicKey(selected.publicKeyJwk);
-				ownerName = selected.name;
+			if (source === 'directory') {
+				if (!directoryKey) throw new Error('Pilih kunci publik pengirim dari direktori.');
+				pub = await importPublicKey(directoryKey.publicKeyJwk);
+				ownerName = directoryKey.name;
 			} else {
-				if (!keyFile) throw new Error('Unggah berkas kunci publik pengirim.');
-				pub = await importPublicKey(await keyFile.text());
-				ownerName = directory.find((k) => k.fingerprint === pub.fingerprint.hex)?.name ?? null;
+				if (!publicKeyFile) throw new Error('Unggah berkas kunci publik pengirim.');
+				pub = await importPublicKey(await publicKeyFile.text());
+				ownerName = keys.find((k) => k.fingerprint === pub.fingerprint.hex)?.name ?? null;
 			}
 
-			const docBytes = new Uint8Array(await docFile.arrayBuffer());
+			const docBytes = new Uint8Array(await document.arrayBuffer());
 			const digestNow = toHex(await sha256(docBytes));
 
 			// Keputusan kriptografis: crypto.subtle.verify(e′, (r, s), Q)
 			const valid = await verifyDocument(pub.publicKey, docBytes, sig.signature);
+			if (revision !== inputRevision) return false;
 
 			// Nilai antara untuk edukasi (v dibandingkan dengan r)
 			const Q = publicPointHex(pub.publicJwk);
@@ -120,7 +133,7 @@
 			if (!valid) {
 				if (hashMatches === false)
 					reasons.push('Isi dokumen berbeda dengan dokumen yang ditandatangani: nilai SHA-256 tidak sama.');
-				if (hashMatches === false && sig.documentName && sig.documentName !== docFile.name)
+				if (hashMatches === false && sig.documentName && sig.documentName !== document.name)
 					reasons.push(
 						`Berkas tanda tangan ini dibuat untuk dokumen bernama "${sig.documentName}". Mungkin berkas tanda tangan berasal dari dokumen lain.`
 					);
@@ -154,7 +167,7 @@
 			};
 			runId++;
 			session.verified = {
-				documentName: docFile.name,
+				documentName: document.name,
 				digestNow,
 				digestInFile: sig.digestHex,
 				r: sig.r,
@@ -164,48 +177,70 @@
 				valid,
 				edu
 			};
+			return true;
 		} catch (e) {
-			error = e instanceof Error ? e.message : String(e);
+			if (revision === inputRevision) error = e instanceof Error ? e.message : String(e);
+			return false;
 		} finally {
-			busy = false;
+			if (revision === inputRevision) busy = false;
 		}
 	}
 
 	// --- Simulasi cepat skenario uji -------------------------------------
 	function rememberOriginal() {
-		if (!originalDoc) originalDoc = docFile;
-		if (!originalKeyId) originalKeyId = selectedId;
+		if (!original && docFile) {
+			original = {
+				doc: docFile,
+				keySource,
+				selectedId,
+				keyFile,
+				fingerprint: outcome?.pub.fingerprint.hex ?? selected?.fingerprint ?? null
+			};
+		}
+	}
+
+	function restoreOriginalKey() {
+		if (!original) return;
+		keySource = original.keySource;
+		selectedId = original.selectedId;
+		keyFile = original.keyFile;
 	}
 
 	async function simulateTamper() {
-		if (!docFile) return;
+		if (!docFile || busy) return;
 		rememberOriginal();
-		const base = originalDoc ?? docFile;
-		const { file, change } = await tamperOneCharacter(base);
-		docFile = file;
-		selectedId = originalKeyId || selectedId;
-		keySource = 'directory';
-		await verify();
-		simulation = `Skenario 2: ${change}`;
+		const base = original;
+		if (!base) return;
+		const revision = ++inputRevision;
+		busy = true;
+		try {
+			const { file, change } = await tamperOneCharacter(base.doc);
+			if (revision !== inputRevision) return;
+			docFile = file;
+			restoreOriginalKey();
+			if (await verify()) simulation = `Skenario 2: ${change}`;
+		} catch (e) {
+			if (revision === inputRevision) error = e instanceof Error ? e.message : String(e);
+		} finally {
+			if (revision === inputRevision) busy = false;
+		}
 	}
 
 	async function simulateWrongKey() {
 		const other = others[0];
-		if (!other) return;
+		if (!other || busy) return;
 		rememberOriginal();
-		docFile = originalDoc ?? docFile;
+		docFile = original?.doc ?? docFile;
 		keySource = 'directory';
 		selectedId = other.id;
-		await verify();
-		simulation = `Skenario 3: memakai kunci publik milik ${other.name}.`;
+		if (await verify()) simulation = `Skenario 3: memakai kunci publik milik ${other.name}.`;
 	}
 
 	async function restore() {
-		if (originalDoc) docFile = originalDoc;
-		if (originalKeyId) selectedId = originalKeyId;
-		keySource = 'directory';
-		await verify();
-		simulation = '';
+		if (!original || busy) return;
+		docFile = original.doc;
+		restoreOriginalKey();
+		if (await verify()) simulation = '';
 	}
 
 	const s1 = $derived(docFile ? 'done' : 'active');

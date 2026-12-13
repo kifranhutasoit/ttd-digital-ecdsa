@@ -1,5 +1,5 @@
 <script>
-	import { onMount } from 'svelte';
+	import { onDestroy, onMount } from 'svelte';
 	import { goto } from '$app/navigation';
 	import PageHero from '#lib/components/PageHero.svelte';
 	import Step from '#lib/components/Step.svelte';
@@ -47,6 +47,37 @@
 	/** @type {any} */
 	let result = $state.raw(null);
 	let downloaded = $state(false);
+	/** @type {File | null} */
+	let signedDocument = $state.raw(null);
+	let inputRevision = 0;
+	let documentReadId = 0;
+	let keyReadId = 0;
+
+	// Hasil hanya berlaku untuk dokumen, kunci, dan identitas yang dipakai saat signing.
+	function invalidateSignature() {
+		inputRevision++;
+		result = null;
+		signedDocument = null;
+		downloaded = false;
+		signError = '';
+		busy = false;
+	}
+
+	/** @param {'session' | 'file'} source */
+	function changeKeySource(source) {
+		if (source === keySource) return;
+		keySource = source;
+		invalidateSignature();
+		keyError = '';
+		keyReadId++;
+		if (source === 'file' && keyFile) onKey(keyFile);
+	}
+
+	onDestroy(() => {
+		inputRevision++;
+		documentReadId++;
+		keyReadId++;
+	});
 
 	onMount(async () => {
 		try {
@@ -58,86 +89,113 @@
 
 	/** @param {File | null} f */
 	async function onDocument(f) {
+		const readId = ++documentReadId;
+		invalidateSignature();
 		docBytes = null;
 		digestHex = '';
 		docError = '';
-		result = null;
 		if (!f) return;
 		if (f.size > MAX_DOCUMENT_BYTES) {
 			docError = 'Ukuran dokumen melebihi 25 MB.';
 			return;
 		}
-		const bytes = new Uint8Array(await f.arrayBuffer());
-		docBytes = bytes;
-		digestHex = toHex(await sha256(bytes));
+		try {
+			const bytes = new Uint8Array(await f.arrayBuffer());
+			const digest = toHex(await sha256(bytes));
+			if (readId !== documentReadId || docFile !== f) return;
+			docBytes = bytes;
+			digestHex = digest;
+		} catch (e) {
+			if (readId === documentReadId && docFile === f)
+				docError = e instanceof Error ? e.message : String(e);
+		}
 	}
 
 	async function useSample() {
-		const f = await loadSampleDocument();
-		docFile = f;
-		await onDocument(f);
+		const readId = ++documentReadId;
+		invalidateSignature();
+		docError = '';
+		try {
+			const f = await loadSampleDocument();
+			if (readId !== documentReadId || docFile) return;
+			docFile = f;
+			await onDocument(f);
+		} catch (e) {
+			if (readId === documentReadId) docError = e instanceof Error ? e.message : String(e);
+		}
 	}
 
 	/** @param {File | null} f */
 	async function onKey(f) {
+		const readId = ++keyReadId;
+		invalidateSignature();
 		fileKey = null;
 		keyError = '';
-		result = null;
 		if (!f) return;
 		if (f.size > 20000) {
 			keyError = 'Berkas terlalu besar untuk sebuah kunci.';
 			return;
 		}
 		try {
-			fileKey = await importPrivateKey(await f.text());
-			const match = directory.find((k) => k.fingerprint === fileKey?.fingerprint.hex);
+			const key = await importPrivateKey(await f.text());
+			if (readId !== keyReadId || keyFile !== f || keySource !== 'file') return;
+			fileKey = key;
+			const match = directory.find((k) => k.fingerprint === key.fingerprint.hex);
 			if (match) {
 				signerName = match.name;
 				signerEmail = match.email ?? '';
 			}
 		} catch (e) {
-			keyError = e instanceof Error ? e.message : String(e);
+			if (readId === keyReadId && keyFile === f && keySource === 'file')
+				keyError = e instanceof Error ? e.message : String(e);
 		}
 	}
 
 	async function sign() {
-		if (!docFile || !docBytes || !loadedKey) return;
+		if (!docFile || !docBytes || !loadedKey || !ready || busy) return;
+		invalidateSignature();
+		const revision = inputRevision;
+		const document = docFile;
+		const bytes = docBytes;
+		const digest = digestHex;
+		const key = loadedKey;
+		const signer = { name: signerName.trim(), email: signerEmail.trim() || undefined };
 		busy = true;
-		signError = '';
 		try {
-			const { signature, r, s } = await signDocument(loadedKey.privateKey, docBytes);
+			const { signature, r, s } = await signDocument(key.privateKey, bytes);
+			if (revision !== inputRevision) return;
 			const file = buildSignatureFile({
-				document: { name: docFile.name, size: docFile.size, type: docFile.type },
-				digestHex,
+				document: { name: document.name, size: document.size, type: document.type },
+				digestHex: digest,
 				r,
 				s,
 				signature,
-				signer: { name: signerName.trim(), email: signerEmail.trim() || undefined },
-				publicJwk: loadedKey.publicJwk,
-				fingerprint: loadedKey.fingerprint
+				signer,
+				publicJwk: key.publicJwk,
+				fingerprint: key.fingerprint
 			});
 			result = file;
-			downloaded = false;
+			signedDocument = document;
 			session.signed = {
-				documentName: docFile.name,
-				documentSize: docFile.size,
-				digestHex,
+				documentName: document.name,
+				documentSize: document.size,
+				digestHex: digest,
 				r,
 				s,
 				signatureB64: toBase64(signature),
-				publicJwk: loadedKey.publicJwk,
-				fingerprint: loadedKey.fingerprint.hex,
-				signerName: signerName.trim(),
+				publicJwk: key.publicJwk,
+				fingerprint: key.fingerprint.hex,
+				signerName: signer.name,
 				timestamp: file.timestamp
 			};
 		} catch (e) {
-			signError = e instanceof Error ? e.message : String(e);
+			if (revision === inputRevision) signError = e instanceof Error ? e.message : String(e);
 		} finally {
-			busy = false;
+			if (revision === inputRevision) busy = false;
 		}
 	}
 
-	const sigName = $derived(docFile ? `${docFile.name}.sig.json` : 'tanda-tangan.sig.json');
+	const sigName = $derived(result ? `${result.document.name}.sig.json` : docFile ? `${docFile.name}.sig.json` : 'tanda-tangan.sig.json');
 
 	function downloadSignature() {
 		if (!result) return;
@@ -146,9 +204,9 @@
 	}
 
 	function verifyNow() {
-		if (!result || !docFile || !loadedKey) return;
+		if (!result || !signedDocument) return;
 		const sig = new File([JSON.stringify(result, null, 2)], sigName, { type: 'application/json' });
-		handoff.verify = { doc: docFile, sig, fingerprint: loadedKey.fingerprint.hex };
+		handoff.verify = { doc: signedDocument, sig, fingerprint: result.signer.fingerprint };
 		goto('/verifikasi');
 	}
 
@@ -190,7 +248,7 @@
 			{#if handoff.key}
 				<div class="grid gap-2" role="radiogroup" aria-label="Sumber kunci privat">
 					<label class="flex cursor-pointer items-center gap-3 rounded-xl border p-3 transition-colors {keySource === 'session' ? 'border-stamp bg-stamp-soft/60' : 'border-rule bg-white'}">
-						<input type="radio" name="src" value="session" bind:group={keySource} class="accent-[var(--color-stamp)]" />
+						<input type="radio" name="src" value="session" checked={keySource === 'session'} onchange={() => changeKeySource('session')} class="accent-[var(--color-stamp)]" />
 						<Seal hex={handoff.key.fingerprint.hex} size={40} />
 						<span class="min-w-0 text-sm">
 							<span class="block font-medium">Kunci {handoff.key.name} yang baru dibuat</span>
@@ -198,7 +256,7 @@
 						</span>
 					</label>
 					<label class="flex cursor-pointer items-center gap-3 rounded-xl border p-3 transition-colors {keySource === 'file' ? 'border-stamp bg-stamp-soft/60' : 'border-rule bg-white'}">
-						<input type="radio" name="src" value="file" bind:group={keySource} class="accent-[var(--color-stamp)]" />
+						<input type="radio" name="src" value="file" checked={keySource === 'file'} onchange={() => changeKeySource('file')} class="accent-[var(--color-stamp)]" />
 						<span class="text-sm font-medium">Unggah berkas kunci privat (.pem / .jwk.json)</span>
 					</label>
 				</div>
@@ -225,8 +283,8 @@
 
 		<Step n={3} title="Tandatangani" help="Nama ini dicantumkan di berkas tanda tangan." status={s3}>
 			<div class="grid gap-3 sm:grid-cols-2">
-				<input class="input" bind:value={signerName} placeholder="Nama penanda tangan" aria-label="Nama penanda tangan" minlength="2" maxlength="80" />
-				<input class="input" type="email" bind:value={signerEmail} placeholder="Email (opsional)" aria-label="Email penanda tangan" />
+				<input class="input" bind:value={signerName} oninput={invalidateSignature} placeholder="Nama penanda tangan" aria-label="Nama penanda tangan" minlength="2" maxlength="80" />
+				<input class="input" type="email" bind:value={signerEmail} oninput={invalidateSignature} placeholder="Email (opsional)" aria-label="Email penanda tangan" />
 			</div>
 			<button class="btn btn-primary mt-4 px-5 py-3" onclick={sign} disabled={!ready || busy}>
 				{busy ? 'Menandatangani…' : result ? 'Tandatangani ulang' : 'Tandatangani dokumen'}
